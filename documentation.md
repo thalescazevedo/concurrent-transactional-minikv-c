@@ -35,7 +35,7 @@ A primeira vez que fiz, comecei usando mutex. Após reler o enunciado, fiz uma b
 
 ## Thales
 
-Para essa parte, o ideal é novamente usar RWLOCK para não trancar o banco inteiro ao fazer snapshots (além de não trancar para cada operação) - operações de leitura devem continuar sendo permitidas.
+Para essa parte, usei inicialmente RWLOCK para não trancar o banco inteiro ao fazer snapshots (além de não trancar para cada operação) - operações de leitura devem continuar sendo permitidas.
 
 1. Declarar no header, na struct db "pthread_rwlock_t snaplock;";
 2. Adicionar inicialização e destruição em db_init e db_finalize;
@@ -44,10 +44,14 @@ Para essa parte, o ideal é novamente usar RWLOCK para não trancar o banco inte
 5. Liberar os wrlock e rdlock nos respectivos métodos.
 
 ### Por que essa primeira abordagem não deu certo na prática
-Ao integrar com o WAL (Partes 2 e 4) e rodar os testes sob carga contínua (`./program` e `./program -c 32 -n 1000 -a 16 -s 2 -b 16 -f 2 -p 25`), o `pthread_rwlock_t` padrão da `glibc` dá preferência a leitores (`rdlock`). Como há sempre várias threads clientes fazendo transferências (`rdlock` no `snaplock`), a thread de snapshot (`wrlock`) sofre **starvation**, chegando a esperar **4,5 segundos** (`Maximum wait: 4501.12 ms`) e tirando apenas 7 snapshots durante toda a execução.
 
-### Nova abordagem adotada: Mutex + Semáforo (`catraca` + *lightswitch*)
-Para eliminar o starvation mantendo o paralelismo entre partições (Parte 1) e usando apenas primitivas vistas em aula (`pthread_mutex_t` e `sem_t`):
+Ao integrar com o WAL (Partes 2 e 4) e rodar os testes sob carga contínua, o rwlock dá preferência a leitores. Como há sempre várias threads clientes fazendo transferências, a thread de snapshot sofria starvation, chegando a esperar 4,5 segundos em um caso de teste e tirando apenas 7 snapshots durante toda a execução. Como o enunciado pede para evitar isso, mudei a abordagem.
+
+### Nova abordagem adotada: Mutex + Semáforo (`catraca` + _lightswitch_)
+
+"Para eliminar o starvation mantendo o paralelismo entre partições, usei um mutex para trancar novas transferências enquanto o snapshot está em execução ou aguardando para tal. Ainda é necessário um segundo mutex para impedir condição de corrida no incremento e decremento de transferências ativas. Além disso, um semáforo binário foi implementado para controlar se existem transferências em andamento ou não (por meio de um if, sendo ele o responsável por liberar o snapshot para ocorrer apenas quando a última transferência ativa termina)."
+
+
 1. Declarar na `struct db`: `catraca` (`pthread_mutex_t`), `mutex_transf` (`pthread_mutex_t`), `sem_transf` (`sem_t`, inicializado em `1`) e `transf_ativas` (`unsigned int`).
 2. Em `db_acquire_pair`: a thread passa pela `catraca` (`lock`/`unlock`) segurando `mutex_transf` para incrementar `transf_ativas`; se for a primeira transferência ativa (`transf_ativas == 1`), faz `sem_wait(&self->sem_transf)`. Depois libera os dois mutexes e adquire os `rwlocks` das partições em paralelo.
 3. Em `db_release_pair`: após liberar os `rwlocks` das partições, decrementa `transf_ativas` sob `mutex_transf`; se for a última transferência ativa (`transf_ativas == 0`), faz `sem_post(&self->sem_transf)`.

@@ -45,10 +45,6 @@ void db_init(db_t *self, wal_t *wal)
     plog("[db] Initialized\n");
 }
 
-/* Edit - Thales: 
-    Destrui todos os rwlock - um para cada partição
-*/
-
 void db_finalize(db_t *self)
 {
     /* TODO: Adicionar código aqui se necessário! */
