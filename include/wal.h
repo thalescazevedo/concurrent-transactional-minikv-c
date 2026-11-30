@@ -11,6 +11,7 @@
     #include <pthread.h>
     #include <semaphore.h>
     #include "storage.h"
+    #include <stdbool.h>
 
     /**
      * @brief O log (write-ahead log) com group commit.
@@ -18,6 +19,13 @@
     typedef struct wal
     {
         disk_t *disk; /* Referência para o disco. */
+        log_record_t *buffer;
+        long count;
+        long countinit;
+        pthread_mutex_t mutex;
+        pthread_cond_t condcliente;
+        pthread_cond_t condthread;
+        bool acabou;
 
         /* TODO: Adicione aqui os atributos que achar necessários para implementar o
         comportamento do log. Esses atributos deverão ser usados pelas funções
@@ -43,6 +51,8 @@
      * @param self O log.
      */
     extern void wal_finalize(wal_t *self);
+
+    extern void wal_stop(wal_t *self);
 
     /**
      * @brief Coloca um registro de transferência no buffer de log. Se o buffer
