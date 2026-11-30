@@ -36,9 +36,11 @@ void db_init(db_t *self, wal_t *wal)
         pthread_rwlock_init(&self->rwlocks[i], NULL);
     }
 
-    /* Part 3*/
-
-    pthread_rwlock_init(&self->snaplock, NULL);
+    /* Part 3 */
+    pthread_mutex_init(&self->catraca, NULL);
+    pthread_mutex_init(&self->mutex_transf, NULL);
+    sem_init(&self->sem_transf, 0, 1);
+    self->transf_ativas = 0;
 
     plog("[db] Initialized\n");
 }
@@ -58,8 +60,9 @@ void db_finalize(db_t *self)
     free(self->rwlocks);
     
     /* Part 3 */
-
-    pthread_rwlock_destroy(&self->snaplock);
+    pthread_mutex_destroy(&self->catraca);
+    pthread_mutex_destroy(&self->mutex_transf);
+    sem_destroy(&self->sem_transf);
 
     table_finalize(&self->table);
     plog("[db] Finalized\n");
@@ -88,9 +91,16 @@ void db_release_read(db_t *self, const char *key)
 
 void db_acquire_pair(db_t *self, const char *from, const char *to)
 {
-    /* ======= Trecho da parte 3 =======*/
-    pthread_rwlock_rdlock(&self->snaplock);
-    /* =================================*/
+    /* ======= Trecho da parte 3 ======= */
+    pthread_mutex_lock(&self->catraca);
+    pthread_mutex_lock(&self->mutex_transf);
+    self->transf_ativas++;
+    if (self->transf_ativas == 1) {
+        sem_wait(&self->sem_transf);
+    }
+    pthread_mutex_unlock(&self->mutex_transf);
+    pthread_mutex_unlock(&self->catraca);
+    /* ================================= */
     unsigned int p_from = db_partition_of(self, from);
     unsigned int p_to   = db_partition_of(self, to);
 
@@ -130,9 +140,14 @@ void db_release_pair(db_t *self, const char *from, const char *to)
         pthread_rwlock_unlock(&self->rwlocks[p2]);
     }
 
-    /* ======= Trecho da parte 3 =======*/
-    pthread_rwlock_unlock(&self->snaplock);
-    /* =================================*/
+    /* ======= Trecho da parte 3 ======= */
+    pthread_mutex_lock(&self->mutex_transf);
+    self->transf_ativas--;
+    if (self->transf_ativas == 0) {
+        sem_post(&self->sem_transf);
+    }
+    pthread_mutex_unlock(&self->mutex_transf);
+    /* ================================= */
 }
 
 /*
@@ -143,12 +158,14 @@ void db_release_pair(db_t *self, const char *from, const char *to)
 
 void db_snapshot_begin(db_t *self)
 {
-    pthread_rwlock_wrlock(&self->snaplock);
+    pthread_mutex_lock(&self->catraca);
+    sem_wait(&self->sem_transf);
 }
 
 void db_snapshot_end(db_t *self)
 {
-    pthread_rwlock_unlock(&self->snaplock);
+    sem_post(&self->sem_transf);
+    pthread_mutex_unlock(&self->catraca);
 }
 
 /*
