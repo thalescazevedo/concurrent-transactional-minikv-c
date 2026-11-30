@@ -24,8 +24,11 @@
         comportamento do banco. Esses atributos deverão ser usados pelas funções
         do banco. */
 
-        pthread_rwlock_t *rwlocks;  /* Part 1 */
-        pthread_rwlock_t snaplock; /* Part 2*/
+        pthread_rwlock_t *rwlocks;    /* Parte 1 */
+        pthread_mutex_t catraca;      /* Parte 3: bloqueia novas transferências durante snapshot */
+        pthread_mutex_t mutex_transf; /* Parte 3: protege o contador transf_ativas */
+        sem_t sem_transf;             /* Parte 3: indica que não há transferências ativas */
+        unsigned int transf_ativas;   /* Parte 3: número de transferências em andamento */
 
     } db_t;
 
