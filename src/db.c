@@ -22,14 +22,28 @@ void db_init(db_t *self, wal_t *wal)
         table_insert(&self->table, key, INITIAL_BALANCE);
     }
 
-    /* TODO: Adicionar código aqui se necessário! */
+    self->partition_locks = calloc(config.partitions, sizeof(pthread_rwlock_t));
+    if (self->partition_locks == NULL)
+        exit(1);
+    for (unsigned int i = 0; i < config.partitions; i++)
+        pthread_rwlock_init(&self->partition_locks[i], NULL);
+
+    pthread_mutex_init(&self->snapshot_mutex, NULL);
+    pthread_cond_init(&self->snapshot_cond, NULL);
+    self->active_transfers = 0;
+    self->snapshot_active = 0;
+    self->snapshot_waiting = 0;
 
     plog("[db] Initialized\n");
 }
 
 void db_finalize(db_t *self)
 {
-    /* TODO: Adicionar código aqui se necessário! */
+    for (unsigned int i = 0; i < config.partitions; i++)
+        pthread_rwlock_destroy(&self->partition_locks[i]);
+    free(self->partition_locks);
+    pthread_cond_destroy(&self->snapshot_cond);
+    pthread_mutex_destroy(&self->snapshot_mutex);
 
     table_finalize(&self->table);
     plog("[db] Finalized\n");
@@ -37,32 +51,73 @@ void db_finalize(db_t *self)
 
 void db_acquire_read(db_t *self, const char *key)
 {
-    /* TODO: Implementar! */
+    unsigned int p = db_partition_of(self, key);
+    pthread_rwlock_rdlock(&self->partition_locks[p]);
 }
 
 void db_release_read(db_t *self, const char *key)
 {
-    /* TODO: Implementar! */
+    unsigned int p = db_partition_of(self, key);
+    pthread_rwlock_unlock(&self->partition_locks[p]);
 }
 
 void db_acquire_pair(db_t *self, const char *from, const char *to)
 {
-    /* TODO: Implementar! */
+    pthread_mutex_lock(&self->snapshot_mutex);
+    while (self->snapshot_active || self->snapshot_waiting)
+        pthread_cond_wait(&self->snapshot_cond, &self->snapshot_mutex);
+    self->active_transfers++;
+    pthread_mutex_unlock(&self->snapshot_mutex);
+
+    unsigned int p1 = db_partition_of(self, from);
+    unsigned int p2 = db_partition_of(self, to);
+    if (p1 == p2) {
+        pthread_rwlock_wrlock(&self->partition_locks[p1]);
+    } else {
+        unsigned int first = p1 < p2 ? p1 : p2;
+        unsigned int second = p1 < p2 ? p2 : p1;
+        pthread_rwlock_wrlock(&self->partition_locks[first]);
+        pthread_rwlock_wrlock(&self->partition_locks[second]);
+    }
 }
 
 void db_release_pair(db_t *self, const char *from, const char *to)
 {
-    /* TODO: Implementar! */
+    unsigned int p1 = db_partition_of(self, from);
+    unsigned int p2 = db_partition_of(self, to);
+    if (p1 == p2) {
+        pthread_rwlock_unlock(&self->partition_locks[p1]);
+    } else {
+        unsigned int first = p1 < p2 ? p1 : p2;
+        unsigned int second = p1 < p2 ? p2 : p1;
+        pthread_rwlock_unlock(&self->partition_locks[second]);
+        pthread_rwlock_unlock(&self->partition_locks[first]);
+    }
+
+    pthread_mutex_lock(&self->snapshot_mutex);
+    self->active_transfers--;
+    if (self->active_transfers == 0)
+        pthread_cond_broadcast(&self->snapshot_cond);
+    pthread_mutex_unlock(&self->snapshot_mutex);
 }
 
 void db_snapshot_begin(db_t *self)
 {
-    /* TODO: Implementar! */
+    pthread_mutex_lock(&self->snapshot_mutex);
+    self->snapshot_waiting++;
+    while (self->active_transfers != 0 || self->snapshot_active)
+        pthread_cond_wait(&self->snapshot_cond, &self->snapshot_mutex);
+    self->snapshot_waiting--;
+    self->snapshot_active = 1;
+    pthread_mutex_unlock(&self->snapshot_mutex);
 }
 
 void db_snapshot_end(db_t *self)
 {
-    /* TODO: Implementar! */
+    pthread_mutex_lock(&self->snapshot_mutex);
+    self->snapshot_active = 0;
+    pthread_cond_broadcast(&self->snapshot_cond);
+    pthread_mutex_unlock(&self->snapshot_mutex);
 }
 
 /* --------------------------------------------------------- */

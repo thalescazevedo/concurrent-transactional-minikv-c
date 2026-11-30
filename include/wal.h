@@ -19,9 +19,17 @@
     {
         disk_t *disk; /* Referência para o disco. */
 
-        /* TODO: Adicione aqui os atributos que achar necessários para implementar o
-        comportamento do log. Esses atributos deverão ser usados pelas funções
-        do log. */
+        log_record_t *buffer;
+        unsigned int capacity;
+        unsigned int head;
+        unsigned int count;
+        long next_lsn;
+
+        pthread_mutex_t mutex;
+        pthread_cond_t cond_not_full;
+        pthread_cond_t cond_not_empty;
+        pthread_cond_t cond_durable;
+        int stopping;
     } wal_t;
 
     /*============================================================================*
@@ -72,6 +80,11 @@
      * @param arg O argumento de entrada da thread, que deverá ser um wal_t.
      */
     extern void * wal_writer_run(void *arg);
+
+    /**
+     * @brief Solicita o término da thread de log após gravar os registros pendentes.
+     */
+    extern void wal_stop(wal_t *self);
 
     /*============================================================================*
      * ATENÇÃO: Insira aqui funções que você quiser adicionar à interface para    *

@@ -17,12 +17,16 @@
      */
     typedef struct db
     {
-        table_t table; /* Tabela hash com as contas (sem sincronização). */
+        table_t table; /* Tabela hash com a sincronização por partição. */
         wal_t *wal;    /* Referência para o log.                          */
 
-        /* TODO: Adicione aqui os atributos que achar necessários para implementar o
-        comportamento do banco. Esses atributos deverão ser usados pelas funções
-        do banco. */
+        pthread_rwlock_t *partition_locks;
+
+        pthread_mutex_t snapshot_mutex;
+        pthread_cond_t snapshot_cond;
+        unsigned int active_transfers;
+        unsigned int snapshot_active;
+        unsigned int snapshot_waiting;
     } db_t;
 
     /*============================================================================*
